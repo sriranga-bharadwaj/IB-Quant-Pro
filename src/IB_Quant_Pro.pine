@@ -1,0 +1,303 @@
+//@version=5
+strategy("IB-Quant-Pro Strategy", overlay=true, initial_capital=100000, default_qty_type=strategy.percent_of_equity, default_qty_value=10, max_boxes_count=500, max_labels_count=500, max_lines_count=500)
+
+// ==========================================
+// 1. INPUTS & CONFIGURATION
+// ==========================================
+
+// Session Inputs
+var string G_SESS = "Session Settings"
+session_ib     = input.session("0930-1030", "Initial Balance Period", group=G_SESS)
+session_trade  = input.session("1030-1530", "Trading Window", group=G_SESS)
+session_close  = input.session("1555-1600", "EOD Closeout Window", group=G_SESS)
+session_tz     = input.string("America/New_York", "Timezone", group=G_SESS)
+
+// Strategy Parameters
+var string G_STRAT = "Strategy Config"
+setup_type     = input.string("Both", "Allowed Setups", options=["Both", "Breakout Only", "Reversal Only"], group=G_STRAT)
+min_score      = input.int(6, "Min Confluence Score (0-10)", minval=1, maxval=10, group=G_STRAT)
+use_ema_filter = input.bool(true, "Enable HTF EMA Filter", group=G_STRAT)
+
+// HTF Trend Inputs
+var string G_TREND = "Trend Settings"
+htf_timeframe  = input.timeframe("15", "HTF Timeframe", group=G_TREND)
+htf_ema_len    = input.int(200, "HTF EMA Length", group=G_TREND)
+
+// Volatility & Volume Inputs
+var string G_VOL = "Volatility & Volume Settings"
+atr_length     = input.int(14, "ATR Length", group=G_VOL)
+atr_mult_sl    = input.float(1.5, "ATR SL Multiplier", group=G_VOL)
+vol_ema_len    = input.int(20, "Volume EMA Length", group=G_VOL)
+vol_mult       = input.float(1.2, "Volume Breakout Multiplier", group=G_VOL)
+
+// Risk Management Inputs
+var string G_RISK = "Risk Management"
+risk_percent   = input.float(1.0, "Risk Per Trade (%)", minval=0.1, maxval=10.0, group=G_RISK)
+max_daily_loss = input.float(3.0, "Max Daily Loss (%)", minval=0.5, maxval=20.0, group=G_RISK)
+max_daily_trades = input.int(3, "Max Daily Trades Limit", minval=1, maxval=10, group=G_RISK)
+
+// UI Settings
+var string G_UI = "Visual Settings"
+show_dashboard = input.bool(true, "Show Dashboard Table", group=G_UI)
+tbl_position   = input.string("top_right", "Dashboard Position", options=["top_right", "top_left", "bottom_right", "bottom_left"], group=G_UI)
+color_theme    = input.string("Dark", "Dashboard Theme", options=["Dark", "Light"], group=G_UI)
+
+// ==========================================
+// 2. SESSION & PHASES LOGIC
+// ==========================================
+
+// Helper to check if current bar is in a specific session
+in_session(sess_str) =>
+    not na(time(timeframe.period, sess_str + ":23456", session_tz))
+
+is_ib_session    = in_session(session_ib)
+is_trade_session = in_session(session_trade)
+is_close_session = in_session(session_close)
+
+// Detect daily changes
+var int last_day = na
+new_day = ta.change(time("D", "", session_tz)) != 0
+
+// Track Daily Performance & System Limits
+var float day_start_equity = na
+var int trades_today = 0
+var bool daily_loss_limit_hit = false
+
+if new_day
+    day_start_equity := strategy.equity
+    trades_today := 0
+    daily_loss_limit_hit := false
+
+current_daily_drawdown = day_start_equity > 0 ? ((day_start_equity - strategy.equity) / day_start_equity) * 100 : 0.0
+if current_daily_drawdown >= max_daily_loss
+    daily_loss_limit_hit := true
+
+// Track number of executions today
+if ta.change(strategy.closedtrades) != 0 or ta.change(strategy.opentrades) != 0
+    trades_today := trades_today + 1
+
+// Maintain Initial Balance (IB) Boundaries
+var float ib_high = na
+var float ib_low = na
+
+if new_day
+    ib_high := na
+    ib_low := na
+
+if is_ib_session
+    if na(ib_high) or high > ib_high
+        ib_high := high
+    if na(ib_low) or low < ib_low
+        ib_low := low
+
+ib_range = ib_high - ib_low
+ib_midpoint = (ib_high + ib_low) / 2
+
+// Plot IB boundaries
+plot(ib_high, "IB High", color=color.new(color.green, 20), style=plot.style_line, linewidth=2)
+plot(ib_low, "IB Low", color=color.new(color.red, 20), style=plot.style_line, linewidth=2)
+plot(ib_midpoint, "IB Mid", color=color.new(color.orange, 50), style=plot.style_dashed, linewidth=1)
+
+// ==========================================
+// 3. CORE INDICATORS & FILTERS
+// ==========================================
+
+// HTF Trend Filtering
+htf_ema = request.security(syminfo.tickerid, htf_timeframe, ta.ema(close, htf_ema_len))
+htf_bullish = close > htf_ema
+htf_bearish = close < htf_ema
+
+// Volatility & Volume
+atr = ta.atr(atr_length)
+volume_ema = ta.ema(volume, vol_ema_len)
+volume_confirmed = volume > (volume_ema * vol_mult)
+
+// Momentum (RSI)
+rsi_val = ta.rsi(close, 14)
+rsi_bullish = rsi_val > 50
+rsi_bearish = rsi_val < 50
+
+// LTF Trend (EMA 9/21)
+ltf_ema9 = ta.ema(close, 9)
+ltf_ema21 = ta.ema(close, 21)
+ltf_bullish = ltf_ema9 > ltf_ema21
+ltf_bearish = ltf_ema9 < ltf_ema21
+
+// Liquidity Sweep Detection (Last 3 Bars)
+sweep_low = ta.lowest(low, 3)[1] < ib_low and close > ib_low
+sweep_high = ta.highest(high, 3)[1] > ib_high and close < ib_high
+
+// ==========================================
+// 4. CONFLUENCE SCORING SYSTEM
+// ==========================================
+
+score_long = 0
+score_short = 0
+
+// Trend Alignment (2 pts)
+score_long  := score_long  + (not use_ema_filter or htf_bullish ? 2 : 0)
+score_short := score_short + (not use_ema_filter or htf_bearish ? 2 : 0)
+
+// Volume Confirmation (2 pts)
+score_long  := score_long  + (volume_confirmed ? 2 : 0)
+score_short := score_short + (volume_confirmed ? 2 : 0)
+
+// Momentum Alignment (2 pts)
+score_long  := score_long  + (rsi_bullish ? 2 : 0)
+score_short := score_short + (rsi_bearish ? 2 : 0)
+
+// Liquidity Sweep (2 pts)
+score_long  := score_long  + (sweep_low ? 2 : 0)
+score_short := score_short + (sweep_high ? 2 : 0)
+
+// ATR Expansion (1 pt)
+candle_range = high - low
+score_long  := score_long  + (candle_range > 1.5 * atr ? 1 : 0)
+score_short := score_short + (candle_range > 1.5 * atr ? 1 : 0)
+
+// LTF Trend Alignment (1 pt)
+score_long  := score_long  + (ltf_bullish ? 1 : 0)
+score_short := score_short + (ltf_bearish ? 1 : 0)
+
+current_score = (score_long >= score_short) ? score_long : score_short
+
+// ==========================================
+// 5. TRADING EXECUTION
+// ==========================================
+
+// Entry Conditions
+can_trade = is_trade_session and not daily_loss_limit_hit and trades_today < max_daily_trades and not na(ib_high) and not na(ib_low)
+
+// Setup A: Breakout (IBB)
+ibb_long_cond  = ta.crossover(close, ib_high) and score_long >= min_score and (setup_type == "Both" or setup_type == "Breakout Only")
+ibb_short_cond = ta.crossunder(close, ib_low) and score_short >= min_score and (setup_type == "Both" or setup_type == "Breakout Only")
+
+// Setup B: Reversal Sweep (IBF)
+ibf_long_cond  = sweep_low and ta.crossover(close, ib_low) and score_long >= min_score and (setup_type == "Both" or setup_type == "Reversal Only")
+ibf_short_cond = sweep_high and ta.crossunder(close, ib_high) and score_short >= min_score and (setup_type == "Both" or setup_type == "Reversal Only")
+
+long_entry  = can_trade and (ibb_long_cond or ibf_long_cond)
+short_entry = can_trade and (ibb_short_cond or ibf_short_cond)
+
+// Position Sizing & Order Placement
+var float long_sl_price = na
+var float long_tp1_price = na
+var float long_tp2_price = na
+
+var float short_sl_price = na
+var float short_tp1_price = na
+var float short_tp2_price = na
+
+// Manage states on trade entry
+if long_entry and strategy.position_size == 0
+    // SL: midpoint or ATR limit, whichever is closer to entry
+    long_sl_price  := math.max(ib_midpoint, close - (atr_mult_sl * atr))
+    long_tp1_price := close + ib_range
+    long_tp2_price := close + (2.0 * ib_range)
+    
+    // Position Size Formula
+    sl_dist = close - long_sl_price
+    risk_amount = strategy.equity * (risk_percent / 100.0)
+    qty = sl_dist > 0 ? risk_amount / sl_dist : na
+    
+    if not na(qty)
+        strategy.entry("Long", strategy.long, qty=qty, comment="IB Long Entry (S:" + str.tostring(score_long) + ")")
+
+if short_entry and strategy.position_size == 0
+    // SL: midpoint or ATR limit, whichever is closer to entry
+    short_sl_price  := math.min(ib_midpoint, close + (atr_mult_sl * atr))
+    short_tp1_price := close - ib_range
+    short_tp2_price := close - (2.0 * ib_range)
+    
+    // Position Size Formula
+    sl_dist = short_sl_price - close
+    risk_amount = strategy.equity * (risk_percent / 100.0)
+    qty = sl_dist > 0 ? risk_amount / sl_dist : na
+    
+    if not na(qty)
+        strategy.entry("Short", strategy.short, qty=qty, comment="IB Short Entry (S:" + str.tostring(score_short) + ")")
+
+// Trailing Breakeven Logic (If TP1 hit, move SL of runner to entry)
+var bool tp1_hit = false
+
+if strategy.position_size == 0
+    tp1_hit := false
+
+// If we had a full position and now it is reduced, TP1 was hit
+if strategy.position_size[1] != 0 and math.abs(strategy.position_size) < math.abs(strategy.position_size[1])
+    tp1_hit := true
+
+adjusted_long_sl = tp1_hit ? strategy.position_avg_price : long_sl_price
+adjusted_short_sl = tp1_hit ? strategy.position_avg_price : short_sl_price
+
+// Exits
+if strategy.position_size > 0
+    // Exit half at TP1, half at TP2. Stop Loss protects both.
+    strategy.exit("TP1_L", "Long", qty_percent=50, limit=long_tp1_price, stop=adjusted_long_sl, comment="Long TP1/SL")
+    strategy.exit("TP2_L", "Long", qty_percent=100, limit=long_tp2_price, stop=adjusted_long_sl, comment="Long TP2/SL")
+
+if strategy.position_size < 0
+    // Exit half at TP1, half at TP2. Stop Loss protects both.
+    strategy.exit("TP1_S", "Short", qty_percent=50, limit=short_tp1_price, stop=adjusted_short_sl, comment="Short TP1/SL")
+    strategy.exit("TP2_S", "Short", qty_percent=100, limit=short_tp2_price, stop=adjusted_short_sl, comment="Short TP2/SL")
+
+// Session Closeout (End of day auto-liquidation)
+if is_close_session and strategy.position_size != 0
+    strategy.close_all(comment="EOD Auto-Liquidation")
+
+// ==========================================
+// 6. DASHBOARD & VISUALIZATION
+// ==========================================
+
+var table_pos = tbl_position == "top_left" ? position.top_left :
+                 tbl_position == "bottom_left" ? position.bottom_left :
+                 tbl_position == "bottom_right" ? position.bottom_right : position.top_right
+
+var color bg_header = color_theme == "Dark" ? color.new(color.blue, 30) : color.new(color.blue, 80)
+var color bg_row    = color_theme == "Dark" ? color.new(color.gray, 80) : color.new(color.gray, 90)
+var color text_color = color_theme == "Dark" ? color.white : color.black
+
+// Create Dashboard Table
+var table dashboard = na
+if show_dashboard and barstate.islast
+    dashboard := table.new(position=table_pos, columns=2, rows=8, bgcolor=bg_row, border_color=text_color, border_width=1)
+    
+    // Header
+    table.cell(dashboard, 0, 0, "IB-Quant-Pro Dashboard", bgcolor=bg_header, text_color=text_color, text_size=size.small)
+    table.cell(dashboard, 1, 0, "Status", bgcolor=bg_header, text_color=text_color, text_size=size.small)
+    
+    // Session State Row
+    current_phase = is_ib_session ? "Initial Balance" :
+                    is_trade_session ? "Trading Window" :
+                    is_close_session ? "Closeout Window" : "Inactive"
+    table.cell(dashboard, 0, 1, "Session Phase", text_color=text_color, text_size=size.small)
+    table.cell(dashboard, 1, 1, current_phase, bgcolor=is_trade_session ? color.emerald : color.navy, text_color=color.white, text_size=size.small)
+    
+    // IB Range Row
+    table.cell(dashboard, 0, 2, "IB Range", text_color=text_color, text_size=size.small)
+    table.cell(dashboard, 1, 2, na(ib_range) ? "N/A" : str.tostring(ib_range, "#.##") + " pts", text_color=text_color, text_size=size.small)
+    
+    // Confluence Score Row
+    score_color = current_score >= min_score ? color.green : color.orange
+    table.cell(dashboard, 0, 3, "Live Confluence Score", text_color=text_color, text_size=size.small)
+    table.cell(dashboard, 1, 3, str.tostring(current_score) + "/10", bgcolor=color.new(score_color, 40), text_color=text_color, text_size=size.small)
+    
+    // Daily Trades Count Row
+    table.cell(dashboard, 0, 4, "Trades Executed Today", text_color=text_color, text_size=size.small)
+    table.cell(dashboard, 1, 4, str.tostring(trades_today) + "/" + str.tostring(max_daily_trades), text_color=text_color, text_size=size.small)
+    
+    // Daily Drawdown Row
+    dd_color = daily_loss_limit_hit ? color.red : color.green
+    table.cell(dashboard, 0, 5, "Daily Drawdown (%)", text_color=text_color, text_size=size.small)
+    table.cell(dashboard, 1, 5, str.tostring(current_daily_drawdown, "0.00") + "% / " + str.tostring(max_daily_loss) + "%", bgcolor=color.new(dd_color, 40), text_color=text_color, text_size=size.small)
+    
+    // Strategy Win Rate Row
+    winrate = strategy.closedtrades > 0 ? (strategy.wintrades / strategy.closedtrades) * 100 : 0.0
+    table.cell(dashboard, 0, 6, "Total Win Rate", text_color=text_color, text_size=size.small)
+    table.cell(dashboard, 1, 6, str.tostring(winrate, "0.0") + "%", text_color=text_color, text_size=size.small)
+    
+    // Net Profit Row
+    profit_pct = strategy.initial_capital > 0 ? (strategy.netprofit / strategy.initial_capital) * 100 : 0.0
+    profit_color = strategy.netprofit >= 0 ? color.green : color.red
+    table.cell(dashboard, 0, 7, "Net Profit (%)", text_color=text_color, text_size=size.small)
+    table.cell(dashboard, 1, 7, str.tostring(profit_pct, "0.00") + "%", bgcolor=color.new(profit_color, 40), text_color=text_color, text_size=size.small)

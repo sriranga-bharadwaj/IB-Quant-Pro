@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 # IB-Quant-Pro
 
 IB-Quant-Pro is an advanced TradingView Pine Script v5 strategy based on the concept of **Initial Balance (IB)**. It combines Market Profile theory with multi-factor confluence scoring, dynamic risk management, and an on-screen dashboard for real-time monitoring of market states.
@@ -36,3 +37,6 @@ IB-Quant-Pro/
    - Confluence threshold (Aggressive: 6, Conservative: 8)
    - Risk management options (risk percentage, stop loss multipliers)
    - Dashboard positioning and colors
+=======
+# IB-Quant-Pro
+>>>>>>> 8e017f012c9ccd087b9e6ce45c05ed0e04150c05

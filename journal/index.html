@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tidemark — Trading Journal</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;600;700;800&family=JetBrains+Mono:wght@400;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="styles.css?v=4">
+</head>
+<body>
+
+<!-- ============ GATE (local profile, no password) ============ -->
+<div id="gate" class="gate hidden">
+  <section class="gate-hero">
+    <canvas id="gateCanvas"></canvas>
+    <div class="brand">
+      <div class="brand-mark" data-logo></div>
+      <div><div class="brand-name">Tidemark</div><div class="brand-sub">Trading journal</div></div>
+    </div>
+    <div class="gate-headline">
+      <div class="kicker">Every trade, on the record</div>
+      <h1>Log the trade.<br><span>Find the edge.</span></h1>
+      <div class="rule"></div>
+      <div class="muted">Stored in this browser only. Built for the review after the close.</div>
+    </div>
+  </section>
+  <section class="gate-form-wrap">
+    <form id="gateForm" class="gate-form">
+      <div class="kicker">Local journal</div>
+      <h2 id="gateTitle">Open your journal</h2>
+      <p id="gateCopy">Pick a name and a starting balance. You can add more accounts later.</p>
+      <label class="field"><span>Your name</span><input type="text" id="gateName" required maxlength="40" placeholder="Trader"></label>
+      <div id="gateNew">
+        <label class="field"><span>First account name</span><input type="text" id="gateAcct" value="Main account"></label>
+        <label class="field"><span>Starting balance ($)</span><input type="number" id="gateBal" value="50000" min="0" step="100"></label>
+      </div>
+      <button class="btn primary block" type="submit">Enter journal</button>
+      <div class="gate-note">No password and no server. Trades, notes and screenshots stay in this browser's storage. Export a backup from Settings.</div>
+    </form>
+  </section>
+</div>
+
+<!-- ============ APP ============ -->
+<div id="app" class="app hidden">
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="brand-mark" data-logo></div>
+      <div><div class="brand-name">Tidemark</div><div class="brand-sub">Trading journal</div></div>
+    </div>
+    <nav id="nav"></nav>
+    <div class="spacer"></div>
+    <div class="who"><div class="avatar" id="whoAvatar">T</div><div><div id="whoName" style="font-weight:700">Trader</div><div class="muted" style="font-size:11px" id="whoAcct"></div></div></div>
+  </aside>
+
+  <main class="main">
+    <header class="topbar">
+      <div><h1 id="topTitle">Dashboard</h1><div class="sub" id="topSub"></div></div>
+      <div class="grow"></div>
+      <button class="guard-pill" id="guardPill"><span class="dot" id="guardDot"></span><span id="guardText">Guard off</span></button>
+      <select id="acctSwitch" class="acct-select"></select>
+    </header>
+    <div class="view" id="view"></div>
+  </main>
+  <nav class="mobile-nav" id="mobileNav"></nav>
+</div>
+
+<div id="modalRoot"></div>
+<script src="data.js?v=4"></script>
+<script src="charts.js?v=4"></script>
+<script src="app.js?v=4"></script>
+</body>
+</html>

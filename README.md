@@ -1,7 +1,8 @@
-<<<<<<< HEAD
 # IB-Quant-Pro
 
 IB-Quant-Pro is an advanced TradingView Pine Script v5 strategy based on the concept of **Initial Balance (IB)**. It combines Market Profile theory with multi-factor confluence scoring, dynamic risk management, and an on-screen dashboard for real-time monitoring of market states.
+
+The repo also includes **Tidemark**, a browser-based trading journal for reviewing the trades you take (see [journal/](journal/)).
 
 ## Project Structure
 
@@ -21,6 +22,8 @@ IB-Quant-Pro/
 ├── src/                  # Pine Script source code
 │   └── IB_Quant_Pro.pine # Main combined compilation strategy
 │
+├── journal/              # Tidemark trading journal (static web app)
+│
 ├── screenshots/          # Backtest and dashboard screenshots
 └── examples/             # Example chart templates and settings configs
 ```
@@ -37,6 +40,7 @@ IB-Quant-Pro/
    - Confluence threshold (Aggressive: 6, Conservative: 8)
    - Risk management options (risk percentage, stop loss multipliers)
    - Dashboard positioning and colors
-=======
-# IB-Quant-Pro
->>>>>>> 8e017f012c9ccd087b9e6ce45c05ed0e04150c05
+
+## Trading journal (Tidemark)
+
+Log each trade and review it afterwards. Open [journal/index.html](journal/index.html) in a browser; no install or server is needed. Details are in [journal/README.md](journal/README.md).
